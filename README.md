@@ -1,69 +1,50 @@
 # LilShorty
 
-A simple URL shortener built with Go and MongoDB.
+**A short-link lookup API built with Go, Gin and MongoDB.**
 
-## Requirements
+LilShorty stores a link under a six-character key. A client submits a value, receives a generated key and uses that key to retrieve the original value as JSON. The client decides what to do with the result. The API does not issue an HTTP redirect.
 
-- Go (v1.16 or higher)
-- MongoDB
+## Run locally
 
-## Installation
+Use a current Go toolchain and a local MongoDB instance. In [webserver.go](webserver.go), replace the placeholder passed to `ApplyURI` with `mongodb://127.0.0.1:27017`. Keep credentials out of source control.
 
-1. Clone the repository:
-```shell
-git clone https://github.com/cchhaarroonn/LilShorty.git
-```
-2. Change to the project directory:
-```shell
-cd LilShorty
-```
-3. Initialize project and get dependencies:
-```shell
-go mod init <charon/lilshorty>
-go get github.com/gin-gonic/gin
-go get go.mongodb.org/mongo-driver/mongo
-```
-4. Set up MongoDB by creating a database and a collection. Update the MongoDB connection URL in the code:
-```go
-client, err := mongo.Connect(ctx, options.Client().ApplyURI("mongodb://<username>:<password>@<host>:<port>")) <line 22>
+The repository contains a standalone Go file. Initialize a module once in a fresh checkout, then start the server.
+
+```sh
+go mod init example.com/lilshorty
+go mod tidy
+go run webserver.go
 ```
 
-## Usage
+Gin listens on `localhost:42069`. MongoDB stores documents in the **Links** collection of the **LilShorty** database.
 
-1. Run the application:
-```shell
-go run main.go
-```
-2. The server will start running on locahost:42069 by default change it on line 127
+## Try a round trip
 
-## Shortening a URL
-Send a POST request to /createShort/:url to shorten a URL. Replace :url with the actual URL you want to shorten.
-
-```shell
-POST /createShort/http://example.com
+```sh
+curl -i -X POST http://localhost:42069/createShort/example.org
 ```
 
-```json
-{
-  "status": "URL shortened, key is: <generated-key>"
-}
+An illustrative response is `{"status":"URL shortened, key is: abcd12"}`. Substitute the returned key in the next request.
+
+```sh
+curl -i http://localhost:42069/short/abcd12
 ```
 
-## Redirecting to the Original URL
+Expected JSON for that mapping is `{"status":"example.org"}`.
 
-```shell
-GET /short/<generated-key>
-```
+| Request | Expected result |
+| --- | --- |
+| Create a new value | 200 with a generated key in the status message |
+| Submit the same value again | 409 conflict |
+| Look up a stored key | 200 with the original value |
+| Look up an unknown key | 404 |
+| Database operation fails | 500 |
 
-```json
-{
-  "status": "<original-url>"
-}
-```
+## Design notes
 
-## Contributing
-Contributions are welcome! If you find any issues or want to add new features, please open an issue or submit a pull request.
+Each document holds a `Link` and a `Key`. The creation handler checks for a duplicate link, generates four letters and two digits, checks for a key collision and inserts the mapping. The lookup handler queries by key.
 
-## Note
+Two details matter if you extend this prototype.
 
-As always there is a note lmao ... I might make website for this like basic html, css, js but it really depends if I want to burn my brain at some point until then just enjoy using this simple thingy it is not much but is quite good
+- **Input format.** The link occupies one path segment. A full URL containing slashes can miss the route. A JSON request body would support complete URLs without relying on path encoding.
+- **Concurrent writes.** Separate reads and inserts leave a race between requests. The current collision branch generates a replacement and returns before inserting it. Unique indexes and a bounded retry on duplicate keys would make creation reliable under contention.
